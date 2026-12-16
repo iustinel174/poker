@@ -61,7 +61,7 @@ export function App() {
 
   return (
     <MotionConfig reducedMotion={anim ? 'never' : 'always'} transition={anim ? undefined : { duration: 0 }}>
-      <div className="app">
+      <div className={`app ${anim ? '' : 'no-anim'}`}>
         <AnimatePresence mode="popLayout" initial={false}>
           <motion.div
             key={loc.route + (loc.param ?? '')}

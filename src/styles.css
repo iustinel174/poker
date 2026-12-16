@@ -26,6 +26,10 @@
   --sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Inter, Roboto, 'Helvetica Neue', Arial, sans-serif;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  /* Breathing room above the home indicator; phones without one still get a margin. */
+  --dock-bottom: max(10px, var(--safe-bottom));
   --radius: 16px;
   color-scheme: dark;
 }
@@ -39,6 +43,9 @@ html,
 body {
   margin: 0;
   height: 100%;
+  /* The app never scrolls the document: no rubber-banding, no address-bar jumps. */
+  overflow: hidden;
+  touch-action: manipulation;
   background: var(--bg);
   color: var(--text);
   font-family: var(--sans);
@@ -55,7 +62,15 @@ body {
 }
 
 #root {
-  height: 100%;
+  position: fixed;
+  inset: 0;
+}
+
+/* iOS zooms into inputs with text under 16px. */
+input,
+select,
+textarea {
+  font-size: 16px;
 }
 
 button {
@@ -78,6 +93,7 @@ button:disabled {
 .app {
   position: relative;
   height: 100%;
+  height: 100dvh;
   max-width: 560px;
   margin: 0 auto;
   overflow: hidden;
@@ -96,13 +112,21 @@ button:disabled {
   display: flex;
   flex-direction: column;
   padding-top: var(--safe-top);
-  padding-bottom: var(--safe-bottom);
+  padding-left: var(--safe-left);
+  padding-right: var(--safe-right);
 }
 .scroll {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
-  padding: 8px 18px 28px;
+  touch-action: pan-y;
+  padding: 8px 18px calc(28px + var(--safe-bottom));
+}
+/* Screens without a scrolling body keep clear of the home indicator. */
+.screen.fixed-bottom {
+  padding-bottom: var(--safe-bottom);
 }
 
 .topbar {
@@ -369,16 +393,21 @@ button:disabled {
 }
 
 .avatar.active {
-  animation: ringPulse 1.1s ease-in-out infinite;
+  box-shadow: 0 0 0 2px var(--gold-2), 0 4px 12px rgba(0, 0, 0, 0.5);
+}
+/* Pulse on its own layer (transform + opacity only): no repaint per frame while a bot thinks. */
+.avatar.active::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: 50%;
+  border: 2px solid var(--gold-2);
+  animation: ringPulse 1.1s ease-out infinite;
+  pointer-events: none;
 }
 @keyframes ringPulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 1.5px var(--ring), 0 0 0 0 rgba(236, 208, 143, 0.5), 0 4px 12px rgba(0, 0, 0, 0.5);
-  }
-  50% {
-    box-shadow: 0 0 0 2px var(--gold-2), 0 0 0 7px rgba(236, 208, 143, 0), 0 4px 12px rgba(0, 0, 0, 0.5);
-  }
+  0% { transform: scale(1); opacity: 0.85; }
+  100% { transform: scale(1.32); opacity: 0; }
 }
 
 /* ---------- Chips ---------- */
@@ -444,14 +473,29 @@ button:disabled {
   min-width: 0;
 }
 .table-sub {
+  max-width: 100%;
   font-size: 12px;
   color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.table-screen {
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 .felt-wrap {
   position: relative;
   flex: 1;
-  min-height: 300px;
+  min-height: 0;
   margin: 0 6px;
+  touch-action: none;
+}
+.felt-wrap.wide .felt,
+.felt-wrap.wide .felt-inner {
+  border-radius: 34% / 50%;
 }
 .felt {
   position: absolute;
@@ -549,6 +593,9 @@ button:disabled {
 }
 .dealer-btn {
   position: absolute;
+  left: 0;
+  top: 0;
+  transition: transform 0.5s cubic-bezier(0.3, 0.8, 0.3, 1);
   width: 22px;
   height: 22px;
   margin: -11px 0 0 -11px;
@@ -624,7 +671,13 @@ button:disabled {
   line-height: 1.2;
 }
 .seat-action {
-  margin-top: 4px;
+  /* Centred without a CSS transform: framer-motion owns transform on this element. */
+  position: absolute;
+  top: calc(100% + 3px);
+  left: -30px;
+  right: -30px;
+  width: max-content;
+  margin: 0 auto;
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -651,8 +704,12 @@ button:disabled {
 .seat-action.hand.win { background: rgba(207, 170, 98, 0.28); color: var(--gold-2); }
 .seat-win {
   position: absolute;
-  top: -8px;
-  right: -6px;
+  top: -12px;
+  left: -30px;
+  right: -30px;
+  width: max-content;
+  margin: 0 auto;
+  z-index: 4;
   font-weight: 800;
   font-size: 13px;
   color: var(--gold-2);
@@ -684,33 +741,38 @@ button:disabled {
 }
 
 /* Overlays on the felt */
-.felt-overlay-top {
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  top: 0;
-  z-index: 20;
+.narration-bar {
+  flex-shrink: 0;
+  min-height: 54px;
+  padding: 0 10px 4px;
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  pointer-events: none;
-}
-.felt-overlay-top > * {
-  pointer-events: auto;
+  align-items: center;
+  justify-content: center;
 }
 .felt-overlay-bottom {
   position: absolute;
-  left: 10px;
-  right: 10px;
+  left: 4px;
+  right: 4px;
   bottom: 4px;
   z-index: 20;
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-end;
+  gap: 6px;
+  pointer-events: none;
+}
+.felt-overlay-bottom > *,
+.side-slot > * {
+  pointer-events: auto;
+}
+.side-slot {
+  display: none;
 }
 .narration {
   align-self: center;
-  max-width: 94%;
-  padding: 9px 14px;
+  max-width: 100%;
+  padding: 7px 12px;
   border-radius: 14px;
   background: rgba(10, 12, 11, 0.92);
   border: 1px solid rgba(207, 170, 98, 0.35);
@@ -721,22 +783,24 @@ button:disabled {
 }
 .hint {
   position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   max-width: 100%;
   border-radius: 14px;
   background: rgba(10, 12, 11, 0.93);
   border: 1px solid var(--line);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
 }
 .hint.good { border-color: rgba(95, 191, 134, 0.45); }
 .hint.warn { border-color: rgba(224, 165, 79, 0.5); }
 .hint-head {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 34px 8px 12px;
-  min-height: 36px;
+  padding: 8px 42px 8px 12px;
+  min-height: 40px;
   width: 100%;
   text-align: left;
   color: var(--gold-2);
@@ -755,10 +819,10 @@ button:disabled {
 }
 .hint-close {
   position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 28px;
-  height: 28px;
+  top: 0;
+  right: 0;
+  width: 44px;
+  height: 40px;
   display: grid;
   place-items: center;
   border-radius: 8px;
@@ -770,15 +834,17 @@ button:disabled {
   font-size: 13px;
   line-height: 1.45;
   color: #d9d5cc;
-  max-height: 34vh;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
 }
 .hint-lines li + li {
   margin-top: 4px;
 }
 .feedback {
   position: relative;
-  padding: 10px 36px 10px 14px;
+  padding: 10px 42px 10px 14px;
   border-radius: 14px;
   background: rgba(10, 12, 11, 0.94);
   border: 1px solid var(--line);
@@ -890,14 +956,13 @@ button:disabled {
   background: linear-gradient(90deg, var(--gold-3), var(--gold-2));
 }
 
-/* Action bar */
+/* Action bar: a fixed-height dock, so the table never jumps when the controls change. */
 .bottom-dock {
   flex-shrink: 0;
-  padding: 0 12px 10px;
-  min-height: 74px;
+  padding: 2px 12px var(--dock-bottom);
 }
 .action-bar {
-  min-height: 64px;
+  height: 58px;
 }
 .action-bar.waiting {
   display: grid;
@@ -916,7 +981,9 @@ button:disabled {
 }
 .act {
   flex: 1;
+  min-width: 0;
   height: 58px;
+  padding: 0 6px;
   border-radius: 16px;
   display: flex;
   flex-direction: column;
@@ -939,6 +1006,28 @@ button:disabled {
 .act:disabled {
   opacity: 0.35;
 }
+.act-wide {
+  flex: 2.2;
+}
+.act-cancel,
+.act-ghost {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+}
+.act-ghost.on {
+  border-color: var(--gold);
+  color: var(--gold-2);
+}
+.act-small {
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.8;
+}
+.act-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
 .act-fold {
   background: linear-gradient(180deg, #2a2423, #1d1918);
   color: #e6b8ae;
@@ -956,16 +1045,18 @@ button:disabled {
 .raise-panel {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 10px 12px 12px;
+  gap: 8px;
+  padding: 10px 12px 8px;
   border-radius: 18px;
-  background: var(--panel);
+  background: rgba(16, 19, 17, 0.97);
   border: 1px solid var(--line);
+  box-shadow: 0 -6px 30px rgba(0, 0, 0, 0.55);
 }
 .raise-head {
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 0 4px;
 }
 .icon-btn.small {
   width: 34px;
@@ -998,7 +1089,7 @@ button:disabled {
   gap: 6px;
 }
 .preset {
-  height: 40px;
+  height: 44px;
   border-radius: 11px;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid var(--line-2);
@@ -1016,8 +1107,9 @@ button:disabled {
   gap: 10px;
 }
 .step-btn {
-  width: 40px;
-  height: 40px;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.06);
   font-size: 22px;
@@ -1025,9 +1117,12 @@ button:disabled {
 }
 .slider {
   flex: 1;
+  min-width: 0;
   -webkit-appearance: none;
   appearance: none;
-  height: 36px;
+  height: 44px;
+  margin: 0;
+  touch-action: none;
   background: transparent;
 }
 .slider::-webkit-slider-runnable-track {
@@ -1042,9 +1137,9 @@ button:disabled {
 }
 .slider::-webkit-slider-thumb {
   -webkit-appearance: none;
-  width: 28px;
-  height: 28px;
-  margin-top: -11px;
+  width: 30px;
+  height: 30px;
+  margin-top: -12px;
   border-radius: 50%;
   background: linear-gradient(180deg, #fff6df, #d9b56c);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
@@ -1063,11 +1158,14 @@ button:disabled {
 
 /* Result sheet */
 .result-sheet {
-  padding: 14px 14px 12px;
-  border-radius: 20px;
+  padding: 12px 14px 10px;
+  border-radius: 18px;
   background: linear-gradient(180deg, rgba(30, 36, 33, 0.97), rgba(16, 19, 17, 0.98));
   border: 1px solid var(--line);
   box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.5);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
 }
 .result-top {
   display: flex;
@@ -1077,7 +1175,7 @@ button:disabled {
 .result-headline {
   flex: 1;
   font-family: var(--serif);
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 600;
   line-height: 1.25;
 }
@@ -1089,7 +1187,7 @@ button:disabled {
 .result-net.pos { color: var(--good); }
 .result-net.neg { color: var(--bad); }
 .result-expl {
-  margin: 6px 0 8px;
+  margin: 4px 0 8px;
   font-size: 13.5px;
   line-height: 1.45;
   color: #cfcac0;
@@ -1102,9 +1200,9 @@ button:disabled {
 }
 .result-cards {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  margin-bottom: 10px;
 }
 .result-hand-name {
   margin-left: 8px;
@@ -1112,10 +1210,7 @@ button:disabled {
   color: var(--gold-2);
   font-weight: 600;
 }
-.result-actions {
-  display: flex;
-  gap: 8px;
-}
+
 .result-note {
   margin: 8px 0 0;
   font-size: 12px;
@@ -1130,6 +1225,7 @@ button:disabled {
 .toasts {
   position: absolute;
   top: calc(var(--safe-top) + 56px);
+  padding: 0 12px;
   left: 0;
   right: 0;
   display: flex;
@@ -1161,7 +1257,9 @@ button:disabled {
 .menu {
   position: absolute;
   top: calc(var(--safe-top) + 52px);
-  right: 10px;
+  right: calc(10px + var(--safe-right));
+  max-height: calc(100% - var(--safe-top) - var(--safe-bottom) - 64px);
+  overflow-y: auto;
   width: min(290px, calc(100% - 20px));
   z-index: 71;
   padding: 6px;
@@ -1196,8 +1294,83 @@ button:disabled {
 
 @media (max-height: 720px) {
   .felt-logo { display: none; }
-  .seat { width: 84px; }
-  .seat-cards { height: 34px; }
   .act { height: 52px; }
+  .action-bar { height: 52px; }
   .hero { padding-top: 2px; padding-bottom: 4px; }
+  .waiting-text { height: 52px; }
+  .preset, .step-btn { height: 42px; }
+  .slider { height: 42px; }
+  .raise-panel { gap: 6px; padding-top: 8px; }
+}
+
+/* Phone held sideways: table on the left, your cards and controls in a column on the right. */
+@media (orientation: landscape) and (max-height: 540px) {
+  .app { max-width: none; border: 0; box-shadow: none; }
+  .table-screen {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(260px, 34%);
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    grid-template-areas: 'felt top' 'felt slot' 'felt hero' 'felt dock';
+    padding-left: max(4px, var(--safe-left));
+  }
+  .table-screen .table-top { grid-area: top; padding: 0 4px; height: 48px; gap: 0; }
+  .table-screen .table-top .eyebrow { font-size: 10px; letter-spacing: 0.14em; }
+  .table-screen .table-top .icon-btn { width: 40px; }
+  .table-screen .side-slot .result-headline { font-size: 15px; }
+  .table-screen .side-slot .result-expl { font-size: 12.5px; margin-bottom: 6px; }
+  .table-screen .felt-wrap { grid-area: felt; margin: 6px 0 max(6px, var(--safe-bottom)) 0; }
+  .table-screen .side-slot {
+    grid-area: slot;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: 6px;
+    min-height: 0;
+    padding: 0 8px 4px;
+    overflow: hidden;
+  }
+  .table-screen .side-slot .result-sheet { min-height: 0; }
+  .table-screen .side-slot .hint-lines { max-height: none; }
+  .table-screen .hero { grid-area: hero; padding: 2px 10px 4px; gap: 10px; }
+  .table-screen .bottom-dock { grid-area: dock; padding: 2px 8px var(--dock-bottom); }
+  .table-screen .act { height: 50px; font-size: 15px; }
+  .table-screen .action-bar,
+  .table-screen .waiting-text { height: 50px; }
+  .table-screen .hero-stack { font-size: 17px; }
+  .table-screen .raise-panel { padding: 8px 10px 6px; gap: 6px; }
+  .table-screen .preset { height: 40px; }
+  .toasts { left: 0; right: 0; }
+  /* Menus, lessons and lists keep a readable width instead of stretching across the phone. */
+  .screen:not(.table-screen) > :not(.scroll) {
+    width: 100%;
+    max-width: 640px;
+    align-self: center;
+  }
+  .screen:not(.table-screen) .scroll {
+    padding-left: max(18px, calc(50% - 320px));
+    padding-right: max(18px, calc(50% - 320px));
+  }
+}
+
+/* Small felt (iPhone SE, landscape): slimmer seats. Sizes match tableLayout.ts. */
+.felt-wrap.compact .seat { width: 80px; }
+.felt-wrap.compact .seat-cards { height: 34px; }
+.felt-wrap.compact .seat-plate { min-width: 70px; padding: 2px 7px 3px; }
+.felt-wrap.compact .seat-name,
+.felt-wrap.compact .seat-stack { font-size: 11.5px; }
+
+/* Animations off (setting or system Reduce Motion): CSS loops and transitions stop too. */
+.no-anim *,
+.no-anim *::before,
+.no-anim *::after {
+  animation: none !important;
+  transition-duration: 0s !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01s !important;
+  }
 }

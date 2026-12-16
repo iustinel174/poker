@@ -17,14 +17,15 @@ A premium, mobile-first Texas Hold'em game. Learn poker from zero, then play aga
 - **Game modes:** Quick Play (tracked stats), Practice (undo, win-chance meter, show all cards), Training (23 decision drills on 3 difficulty levels), and Hand Rankings (gallery plus a "which hand wins?" quiz).
 - **Statistics and achievements**, saved locally on the device.
 - **Feel:** synthesised sound effects, haptics, animations that respect reduced-motion, and a four-colour deck option.
-- **Installable PWA** that works offline after the first visit.
+- **Designed for iPhone:** the table layout is computed from the screen size (portrait arc, or a two-column layout when the phone is sideways), respects the notch, Dynamic Island and home indicator, and keeps every control at least 44 px.
+- **Installable PWA** with iOS launch screens. Every file is cached on the first visit, so the whole game works offline.
 
 ## Development
 
 ```bash
 npm install
 npm run dev        # http://localhost:5173
-npm test           # 70+ unit tests: evaluator, betting, side pots, AI, stats
+npm test           # 77 unit tests: evaluator, betting, side pots, AI, stats, table layout
 npm run build      # type-check + production build to dist/
 ```
 
@@ -35,8 +36,11 @@ src/engine   cards, hand evaluator, game state machine, hand analysis
 src/ai       equity (Monte Carlo), pre-flop strength, bot personalities
 src/coach    hints, decision review, training scenarios
 src/game     table controller hook (bot turns, pacing, persistence, stats)
-src/screens  Home, Table, Tutorial, Training, Rankings, Stats, Settings
+src/screens  Home, Table (+ tableLayout.ts), Tutorial, Training, Rankings, Stats, Settings
+scripts      icon and iOS launch-screen generators, service-worker template
 ```
+
+The service worker is generated at build time (`vite.config.ts`) from `scripts/sw-template.js`, with the exact list of built files and a content-based version. A new deploy therefore replaces the old cache automatically.
 
 ## Deployment
 
@@ -46,4 +50,4 @@ Every push to `main` runs the tests, builds the app and deploys it to GitHub Pag
 
 1. Open the live link in **Safari**.
 2. Tap the **Share** button, then **Add to Home Screen**.
-3. Launch **River** from the Home Screen. It opens full screen like a native app.
+3. Launch **River** from the Home Screen. It opens full screen like a native app, without Safari's address bar, and keeps working without a connection.

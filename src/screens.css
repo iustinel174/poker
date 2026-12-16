@@ -224,6 +224,12 @@
   transition: background 0.2s;
   flex-shrink: 0;
 }
+.switch::before {
+  /* Larger invisible touch area around the small switch (66 × 46). */
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
 .switch::after {
   content: '';
   position: absolute;
@@ -251,7 +257,7 @@
 }
 .segmented button {
   flex: 1;
-  min-height: 38px;
+  min-height: 42px;
   border-radius: 9px;
   font-size: 13px;
   font-weight: 600;
@@ -549,7 +555,13 @@
 .drill-top {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   margin-bottom: 12px;
+}
+.drill-top button.pill {
+  min-height: 40px;
+  padding: 0 14px;
+  font-size: 13px;
 }
 .drill-title {
   font-family: var(--serif);
@@ -693,8 +705,11 @@
 .lesson-nav {
   display: flex;
   gap: 10px;
-  padding: 10px 18px 14px;
+  padding: 10px 18px max(14px, var(--safe-bottom));
   flex-shrink: 0;
+}
+.scroll.lesson {
+  padding-bottom: 20px;
 }
 .viz {
   display: flex;

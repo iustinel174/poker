@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ChevronLeft, Lightbulb, MoreHorizontal, Undo2, Volume2, VolumeX, X, Eye, RotateCcw, Settings as SettingsIcon } from 'lucide-react';
 import { PlayingCard } from '../components/PlayingCard';
@@ -6,6 +7,8 @@ import { Avatar, BOTS } from '../components/Avatar';
 import { ChipStack, ChipDisc } from '../components/Chips';
 import { ActionBar } from '../components/ActionBar';
 import { useSize } from '../components/useSize';
+import { LANDSCAPE_PHONE, useMedia } from '../components/useMedia';
+import { computeLayout, Pt } from './tableLayout';
 import { HUMAN, TableController, TableMode, useTable } from '../game/useTable';
 import { GameState, PlayerState, isRunout, totalPot } from '../engine/game';
 import { Card, cardKey } from '../engine/cards';
@@ -17,15 +20,6 @@ import { Hint } from '../coach/coach';
 
 const fmt = (x: number) => x.toLocaleString('en-US');
 
-type XY = [number, number];
-const GEOM: { seat: XY; bet: XY; btn: XY }[] = [
-  { seat: [50, 104], bet: [50, 79], btn: [68, 83] },
-  { seat: [14, 30], bet: [25, 45], btn: [30, 36] },
-  { seat: [50, 11], bet: [50, 28], btn: [66, 20] },
-  { seat: [86, 30], bet: [75, 45], btn: [70, 36] },
-];
-const POT: XY = [50, 40];
-const BOARD_Y = 56;
 
 function actionLabel(p: PlayerState): string | null {
   const a = p.lastAction;
@@ -63,6 +57,12 @@ export function TableScreen({ mode, narration, onHandComplete, onExit, title }: 
   const anim = animationsOn(settings);
   const [menu, setMenu] = useState(false);
   const [wrapRef, size] = useSize<HTMLDivElement>();
+  const landscape = useMedia(LANDSCAPE_PHONE);
+  const [feltHost, setFeltHost] = useState<HTMLDivElement | null>(null);
+  const [sideHost, setSideHost] = useState<HTMLDivElement | null>(null);
+  const [raising, setRaising] = useState(false);
+  const host = landscape ? sideHost : feltHost;
+  const L = useMemo(() => computeLayout(size.w, size.h, landscape), [size.w, size.h, landscape]);
   const g = t.game;
 
   useEffect(() => {
@@ -81,11 +81,16 @@ export function TableScreen({ mode, narration, onHandComplete, onExit, title }: 
     return keys;
   }, [result, t.resultVisible]);
 
-  // Card width for the board, adapted to the felt width.
-  const boardW = Math.max(40, Math.min(62, Math.floor((size.w - 44) / 5.25)));
-  const vw = (x: number) => (x / 100) * size.w;
-  const vh = (y: number) => (y / 100) * size.h;
-  const offset = (from: XY, to: XY) => ({ x: vw(from[0]) - vw(to[0]), y: vh(from[1]) - vh(to[1]) });
+  const boardW = L.cardW;
+  const offset = (from: Pt, to: Pt) => ({ x: from.x - to.x, y: from.y - to.y });
+  const at = (p: Pt) => ({ left: p.x, top: p.y });
+  const dealFrom = useMemo(() => L.seats.map((s) => ({ x: L.pot.x - s.x, y: L.pot.y - s.y })), [L]);
+  const showResult = g.phase === 'complete' && t.resultVisible && !!result;
+  // Room under the board for the result card (portrait); it may cover the lower rail, never the board.
+  // Overlays under the board get exactly the room below it (they scroll inside if needed), never the board itself.
+  const belowBoard = Math.floor(L.belowBoard - 8);
+  const resultMaxH = Math.max(110, belowBoard);
+  const hintMaxH = Math.max(44, belowBoard);
 
   const revealSeat = (i: number) => {
     const p = g.players[i];
@@ -113,7 +118,7 @@ export function TableScreen({ mode, narration, onHandComplete, onExit, title }: 
   const narrate = narration?.(g) ?? null;
 
   return (
-    <div className={`screen table-screen ${settings.fourColor ? 'four-color' : ''}`}>
+    <div className={`screen table-screen ${settings.fourColor ? 'four-color' : ''} ${landscape ? 'landscape' : ''}`}>
       <div className="topbar table-top">
         <button className="icon-btn" onClick={exit} aria-label="Leave table">
           <ChevronLeft size={22} />
@@ -149,130 +154,160 @@ export function TableScreen({ mode, narration, onHandComplete, onExit, title }: 
         )}
       </AnimatePresence>
 
-      <div className="felt-wrap" ref={wrapRef}>
+      {/* Tutorial narration: its own fixed-height bar in portrait, so it never covers a seat. */}
+      {narration && !landscape && (
+        <div className="narration-bar">
+          <AnimatePresence mode="wait" initial={false}>
+            {narrate && (
+              <motion.div key={narrate} className="narration" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
+                {narrate}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      )}
+
+      <div className={`felt-wrap ${L.wide ? 'wide' : ''} ${L.compact ? 'compact' : ''}`} ref={wrapRef}>
         <div className="felt">
           <div className="felt-inner" />
           <div className="felt-logo">RIVER</div>
         </div>
 
-        {/* Narration / coach feedback */}
-        <div className="felt-overlay-top">
-          <AnimatePresence>
-            {narrate && (
-              <motion.div key={narrate} className="narration" initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
-                {narrate}
-              </motion.div>
-            )}
-          </AnimatePresence>
-          <AnimatePresence>
-            {t.feedback && <FeedbackCard key={t.feedback.title} hint={t.feedback} onClose={t.dismissFeedback} />}
-          </AnimatePresence>
-        </div>
+        {size.w > 0 && (
+          <>
+            {/* Pot */}
+            <div className="pot" style={at(L.pot)}>
+              <AnimatePresence>
+                {pot > 0 && !(g.phase === 'complete' && t.resultVisible) && (
+                  <motion.div className="pot-inner" initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.8 }}>
+                    <ChipDisc color="gold" size={14} />
+                    <span className="pot-label">Pot</span>
+                    <span className="num pot-amt">{fmt(g.phase === 'complete' ? result?.totalPot ?? pot : pot)}</span>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
 
-        {/* Pot */}
-        <div className="pot" style={{ left: `${POT[0]}%`, top: `${POT[1]}%` }}>
-          <AnimatePresence>
-            {pot > 0 && !(g.phase === 'complete' && t.resultVisible) && (
-              <motion.div className="pot-inner" initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.8 }}>
-                <ChipDisc color="gold" size={14} />
-                <span className="pot-label">Pot</span>
-                <span className="num pot-amt">{fmt(g.phase === 'complete' ? result?.totalPot ?? pot : pot)}</span>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
+            {/* Board */}
+            <div className="board" style={{ top: L.boardY }}>
+              {[0, 1, 2, 3, 4].map((k) => {
+                const c = g.board[k];
+                if (!c) return <div key={`slot${k}`} className="card-slot" style={{ ['--w' as string]: `${boardW}px` }} />;
+                const flopDelay = k < 3 ? k * 0.12 : 0;
+                return (
+                  <PlayingCard
+                    key={`${g.handNumber}-${cardKey(c)}`}
+                    card={c}
+                    width={boardW}
+                    animate={anim}
+                    flipIn
+                    delay={anim ? flopDelay : 0}
+                    highlight={winningKeys?.has(cardKey(c))}
+                    dim={winningKeys ? !winningKeys.has(cardKey(c)) : false}
+                  />
+                );
+              })}
+            </div>
 
-        {/* Board */}
-        <div className="board" style={{ top: `${BOARD_Y}%` }}>
-          {[0, 1, 2, 3, 4].map((k) => {
-            const c = g.board[k];
-            if (!c) return <div key={`slot${k}`} className="card-slot" style={{ ['--w' as string]: `${boardW}px` }} />;
-            const flopDelay = k < 3 ? k * 0.12 : 0;
-            return (
-              <PlayingCard
-                key={`${g.handNumber}-${cardKey(c)}`}
-                card={c}
-                width={boardW}
-                animate={anim}
-                flipIn
-                delay={anim ? flopDelay : 0}
-                highlight={winningKeys?.has(cardKey(c))}
-                dim={winningKeys ? !winningKeys.has(cardKey(c)) : false}
-              />
-            );
-          })}
-        </div>
-
-        {/* Bets in front of players */}
-        {g.players.map((p, i) => (
-          <div key={`bet${i}`} className="bet-spot" style={{ left: `${GEOM[i].bet[0]}%`, top: `${GEOM[i].bet[1]}%` }}>
-            <AnimatePresence>
-              {p.bet > 0 && (
-                <motion.div
-                  key={`${g.handNumber}-${g.street}`}
-                  initial={anim ? { ...offset(GEOM[i].seat, GEOM[i].bet), opacity: 0, scale: 0.6 } : false}
-                  animate={{ x: 0, y: 0, opacity: 1, scale: 1 }}
-                  exit={anim ? { ...offset(POT, GEOM[i].bet), opacity: 0, scale: 0.7, transition: { duration: 0.35, ease: 'easeIn' } } : { opacity: 0 }}
-                  transition={{ type: 'spring', stiffness: 320, damping: 28 }}
-                >
-                  <ChipStack amount={p.bet} />
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-        ))}
-
-        {/* Winnings flying to winners */}
-        <AnimatePresence>
-          {result &&
-            t.resultVisible &&
-            result.winners.map((w) => (
-              <motion.div
-                key={`win${g.handNumber}-${w}`}
-                className="bet-spot"
-                style={{ left: `${POT[0]}%`, top: `${POT[1]}%` }}
-                initial={{ x: 0, y: 0, opacity: 1, scale: 1 }}
-                animate={anim ? { ...offset(GEOM[w].seat, POT), opacity: [1, 1, 0], scale: [1, 1.1, 0.8] } : { opacity: 0 }}
-                transition={{ duration: 0.9, ease: 'easeInOut' }}
-              >
-                <ChipStack amount={result.payouts[w]} />
-              </motion.div>
+            {/* Bets in front of players */}
+            {g.players.map((p, i) => (
+              <div key={`bet${i}`} className="bet-spot" style={at(L.bets[i])}>
+                <AnimatePresence>
+                  {p.bet > 0 && (
+                    <motion.div
+                      key={`${g.handNumber}-${g.street}`}
+                      initial={anim ? { ...offset(L.seats[i], L.bets[i]), opacity: 0, scale: 0.6 } : false}
+                      animate={{ x: 0, y: 0, opacity: 1, scale: 1 }}
+                      exit={anim ? { ...offset(L.pot, L.bets[i]), opacity: 0, scale: 0.7, transition: { duration: 0.35, ease: 'easeIn' } } : { opacity: 0 }}
+                      transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+                    >
+                      <ChipStack amount={p.bet} />
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
             ))}
-        </AnimatePresence>
 
-        {/* Dealer button */}
-        {g.handNumber > 0 && (
-          <motion.div
-            className="dealer-btn"
-            initial={false}
-            animate={{ left: `${GEOM[g.dealer].btn[0]}%`, top: `${GEOM[g.dealer].btn[1]}%` }}
-            transition={{ type: 'spring', stiffness: 200, damping: 24 }}
-          >
-            D
-          </motion.div>
+            {/* Winnings flying to winners */}
+            <AnimatePresence>
+              {result &&
+                t.resultVisible &&
+                result.winners.map((w) => (
+                  <motion.div
+                    key={`win${g.handNumber}-${w}`}
+                    className="bet-spot"
+                    style={at(L.pot)}
+                    initial={{ x: 0, y: 0, opacity: 1, scale: 1 }}
+                    animate={anim ? { ...offset(L.seats[w], L.pot), opacity: [1, 1, 0], scale: [1, 1.1, 0.8] } : { opacity: 0 }}
+                    transition={{ duration: 0.9, ease: 'easeInOut' }}
+                  >
+                    <ChipStack amount={result.payouts[w]} />
+                  </motion.div>
+                ))}
+            </AnimatePresence>
+
+            {/* Dealer button */}
+            {g.handNumber > 0 && (
+              <div className="dealer-btn" style={{ transform: `translate(${L.buttons[g.dealer].x}px, ${L.buttons[g.dealer].y}px)` }}>
+                D
+              </div>
+            )}
+
+            {/* Bots */}
+            {[1, 2, 3].map((i) => (
+              <BotSeat
+                key={i}
+                p={g.players[i]}
+                handNumber={g.handNumber}
+                street={g.street}
+                result={g.result}
+                seat={i}
+                pos={L.seats[i]}
+                avatar={L.avatar}
+                compact={L.compact}
+                thinking={t.thinking === i}
+                reveal={revealSeat(i)}
+                winningKeys={winningKeys}
+                showResult={t.resultVisible}
+                anim={anim}
+                dealFrom={dealFrom[i]}
+              />
+            ))}
+
+          </>
         )}
 
-        {/* Bots */}
-        {[1, 2, 3].map((i) => (
-          <BotSeat
-            key={i}
-            g={g}
-            seat={i}
-            pos={GEOM[i].seat}
-            thinking={t.thinking === i}
-            reveal={revealSeat(i)}
-            winningKeys={winningKeys}
-            showResult={t.resultVisible}
-            anim={anim}
-            dealFrom={offset(POT, GEOM[i].seat)}
-          />
-        ))}
-
-        {/* Hint bubble */}
-        <div className="felt-overlay-bottom">
-          <AnimatePresence>{t.hint && <HintBubble key="hint" hint={t.hint} expanded={mode === 'tutorial'} onClose={t.dismissHint} />}</AnimatePresence>
-        </div>
+        {/* Hint, sizing panel and hand result are drawn here in portrait */}
+        <div className="felt-overlay-bottom" ref={setFeltHost} />
       </div>
+
+      {/* Landscape: the same overlays live in the side column */}
+      <div className="side-slot" ref={setSideHost} />
+
+      {host &&
+        createPortal(
+          <>
+            {landscape && (
+              <AnimatePresence mode="wait" initial={false}>
+                {narrate && (
+                  <motion.div key={narrate} className="narration" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
+                    {narrate}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            )}
+            <AnimatePresence>
+              {t.feedback && !raising && !showResult && <FeedbackCard key={t.feedback.title} hint={t.feedback} onClose={t.dismissFeedback} />}
+            </AnimatePresence>
+            <AnimatePresence>
+              {t.hint && !raising && !showResult && <HintBubble key="hint" hint={t.hint} expanded={mode === 'tutorial'} onClose={t.dismissHint} maxHeight={landscape ? undefined : hintMaxH} />}
+            </AnimatePresence>
+            <AnimatePresence>
+              {showResult && <ResultCard key={`r${g.handNumber}`} t={t} maxHeight={landscape ? undefined : resultMaxH} />}
+            </AnimatePresence>
+          </>,
+          host,
+        )}
 
       {/* Hero */}
       <div className={`hero ${g.toAct === HUMAN ? 'turn' : ''} ${me.folded ? 'folded' : ''}`}>
@@ -281,7 +316,7 @@ export function TableScreen({ mode, narration, onHandComplete, onExit, title }: 
             <PlayingCard
               key={`${g.handNumber}-h${k}`}
               card={c}
-              width={Math.min(76, Math.max(58, Math.floor(size.w / 5.6)))}
+              width={landscape ? 62 : Math.min(78, Math.max(58, Math.floor(size.w / 5.4)))}
               animate={anim}
               from={{ x: 0, y: -Math.max(160, size.h * 0.45) }}
               delay={anim ? 0.08 + k * 0.16 : 0}
@@ -319,8 +354,8 @@ export function TableScreen({ mode, narration, onHandComplete, onExit, title }: 
       {/* Actions or result */}
       <div className="bottom-dock">
         <AnimatePresence mode="wait" initial={false}>
-          {g.phase === 'complete' && t.resultVisible && result ? (
-            <ResultSheet key={`r${g.handNumber}`} t={t} mode={mode} onExit={exit} />
+          {showResult ? (
+            <ResultActions key={`ra${g.handNumber}`} t={t} mode={mode} onExit={exit} />
           ) : (
             <motion.div key="actions" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12 }}>
               <ActionBar
@@ -330,6 +365,8 @@ export function TableScreen({ mode, narration, onHandComplete, onExit, title }: 
                 bigBlind={g.bigBlind}
                 waitingText={waitingText}
                 onAction={t.act}
+                panelHost={host}
+                onRaisingChange={setRaising}
               />
             </motion.div>
           )}
@@ -355,10 +392,15 @@ export function TableScreen({ mode, narration, onHandComplete, onExit, title }: 
   );
 }
 
-function BotSeat({
-  g,
+const BotSeat = memo(function BotSeat({
+  p,
+  handNumber,
+  street,
+  result,
   seat,
   pos,
+  avatar,
+  compact,
   thinking,
   reveal,
   winningKeys,
@@ -366,36 +408,40 @@ function BotSeat({
   anim,
   dealFrom,
 }: {
-  g: GameState;
+  p: PlayerState;
+  handNumber: number;
+  street: GameState['street'];
+  result: GameState['result'];
   seat: number;
-  pos: XY;
+  pos: Pt;
+  avatar: number;
+  compact: boolean;
   thinking: boolean;
   reveal: boolean;
   winningKeys: Set<string> | null;
   showResult: boolean;
   anim: boolean;
-  dealFrom: { x: number; y: number };
+  dealFrom: Pt;
 }) {
-  const p = g.players[seat];
   const bot = BOTS[seat - 1];
-  const isWinner = showResult && !!g.result?.winners.includes(seat);
+  const isWinner = showResult && !!result?.winners.includes(seat);
   const label = actionLabel(p);
-  const hand = showResult && g.result?.hands[seat];
-  const net = showResult && g.result ? g.result.payouts[seat] : 0;
+  const hand = showResult && result?.hands[seat];
+  const net = showResult && result ? result.payouts[seat] : 0;
   return (
     <div
       className={`seat ${p.folded ? 'folded' : ''} ${thinking ? 'thinking' : ''} ${isWinner ? 'winner' : ''} ${p.sittingOut ? 'out' : ''}`}
-      style={{ left: `${pos[0]}%`, top: `${pos[1]}%` }}
+      style={{ left: pos.x, top: pos.y }}
     >
       <div className="seat-cards">
         {p.hole.length === 2 &&
           (!p.folded || reveal) &&
           p.hole.map((c, k) => (
             <PlayingCard
-              key={`${g.handNumber}-${seat}-${k}-${reveal ? 'up' : 'down'}`}
+              key={`${handNumber}-${seat}-${k}-${reveal ? 'up' : 'down'}`}
               card={reveal ? c : null}
               faceDown={!reveal}
-              width={reveal ? 34 : 26}
+              width={reveal ? (compact ? 31 : 34) : compact ? 23 : 26}
               compact={reveal}
               animate={anim}
               from={reveal ? undefined : dealFrom}
@@ -407,9 +453,8 @@ function BotSeat({
           ))}
       </div>
       <div className="seat-avatar">
-        <Avatar kind={bot.id} size={46} active={thinking} />
+        <Avatar kind={bot.id} size={avatar} active={thinking} />
         {thinking && <span className="think-dots"><i /><i /><i /></span>}
-        {g.dealer === seat && <span className="seat-tag-d">D</span>}
       </div>
       <div className="seat-plate">
         <span className="seat-name">{p.name}</span>
@@ -418,7 +463,7 @@ function BotSeat({
       <AnimatePresence>
         {label && !showResult && (
           <motion.span
-            key={label + g.street}
+            key={label + street}
             className={`seat-action a-${label.toLowerCase().replace(/[^a-z]/g, '')}`}
             initial={{ opacity: 0, y: 4, scale: 0.9 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -440,13 +485,14 @@ function BotSeat({
       </AnimatePresence>
     </div>
   );
-}
+});
 
-function HintBubble({ hint, expanded: startExpanded, onClose }: { hint: Hint; expanded?: boolean; onClose: () => void }) {
+function HintBubble({ hint, expanded: startExpanded, onClose, maxHeight }: { hint: Hint; expanded?: boolean; onClose: () => void; maxHeight?: number }) {
   const [open, setOpen] = useState(!!startExpanded);
   return (
     <motion.div
       className={`hint ${hint.tone} ${open ? 'open' : ''}`}
+      style={maxHeight ? { maxHeight } : undefined}
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: 10 }}
@@ -486,19 +532,20 @@ function FeedbackCard({ hint, onClose }: { hint: Hint; onClose: () => void }) {
   );
 }
 
-function ResultSheet({ t, mode, onExit }: { t: TableController; mode: TableMode; onExit: () => void }) {
+function ResultCard({ t, maxHeight }: { t: TableController; maxHeight?: number }) {
   const g = t.game;
   const r = g.result!;
-  const busted = g.players[HUMAN].stack <= 0;
   const humanNet = r.net[HUMAN];
   const winHand = r.pots[0].hand;
+  const busted = g.players[HUMAN].stack <= 0;
   return (
     <motion.div
       className="result-sheet"
-      initial={{ y: 40, opacity: 0 }}
+      style={maxHeight ? { maxHeight } : undefined}
+      initial={{ y: 24, opacity: 0 }}
       animate={{ y: 0, opacity: 1 }}
-      exit={{ y: 30, opacity: 0 }}
-      transition={{ type: 'spring', stiffness: 300, damping: 30 }}
+      exit={{ y: 16, opacity: 0, transition: { duration: 0.15 } }}
+      transition={{ type: 'spring', stiffness: 320, damping: 30 }}
     >
       <div className="result-top">
         <div className="result-headline">{r.headline}</div>
@@ -520,46 +567,61 @@ function ResultSheet({ t, mode, onExit }: { t: TableController; mode: TableMode;
       {winHand && (
         <div className="result-cards">
           {winHand.cards.map((c, i) => (
-            <PlayingCard key={i} card={c} width={34} compact animate={false} />
+            <PlayingCard key={i} card={c} width={26} compact animate={false} />
           ))}
           <span className="result-hand-name">{winHand.name}</span>
         </div>
       )}
-      <div className="result-actions">
-        {busted ? (
-          <>
-            <button className="btn btn-ghost" onClick={onExit}>
-              Home
-            </button>
-            <button className="btn btn-gold" style={{ flex: 1 }} onClick={t.rebuy}>
-              <RotateCcw size={17} /> Rebuy 1,000 chips
-            </button>
-          </>
-        ) : (
-          <>
-            {mode === 'practice' && (
-              <button className={`btn btn-ghost ${t.revealAll ? 'on' : ''}`} onClick={() => t.setRevealAll(!t.revealAll)} aria-pressed={t.revealAll}>
-                <Eye size={17} /> {t.revealAll ? 'Hide' : 'Show all'}
-              </button>
-            )}
-            {mode === 'tutorial' ? (
-              <>
-                <button className="btn btn-ghost" onClick={t.nextHand}>
-                  Another hand
-                </button>
-                <button className="btn btn-gold" style={{ flex: 1 }} onClick={onExit}>
-                  Finish lesson
-                </button>
-              </>
-            ) : (
-              <button className="btn btn-gold" style={{ flex: 1 }} onClick={t.nextHand}>
-                Next Hand
-              </button>
-            )}
-          </>
-        )}
-      </div>
       {busted && <p className="result-note">You ran out of virtual chips. A rebuy is free — these chips have no real-money value.</p>}
+    </motion.div>
+  );
+}
+
+function ResultActions({ t, mode, onExit }: { t: TableController; mode: TableMode; onExit: () => void }) {
+  const busted = t.game.players[HUMAN].stack <= 0;
+  return (
+    <motion.div
+      className="act-row result-actions"
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: 10 }}
+      transition={{ duration: 0.16 }}
+    >
+      {busted ? (
+        <>
+          <button className="act act-ghost" onClick={onExit}>
+            Home
+          </button>
+          <button className="act act-raise act-wide" onClick={t.rebuy}>
+            <span className="act-inline">
+              <RotateCcw size={17} /> Rebuy 1,000
+            </span>
+          </button>
+        </>
+      ) : (
+        <>
+          {mode === 'practice' && (
+            <button className={`act act-ghost ${t.revealAll ? 'on' : ''}`} onClick={() => t.setRevealAll(!t.revealAll)} aria-pressed={t.revealAll}>
+              <Eye size={18} />
+              <span className="act-small">{t.revealAll ? 'Hide cards' : 'Show all'}</span>
+            </button>
+          )}
+          {mode === 'tutorial' ? (
+            <>
+              <button className="act act-ghost" onClick={t.nextHand}>
+                Another hand
+              </button>
+              <button className="act act-raise act-wide" onClick={onExit}>
+                Finish lesson
+              </button>
+            </>
+          ) : (
+            <button className="act act-raise act-wide" onClick={t.nextHand}>
+              Next Hand
+            </button>
+          )}
+        </>
+      )}
     </motion.div>
   );
 }

@@ -8,6 +8,7 @@ import {
   createGame,
   getLegalActions,
   inHand,
+  isLegal,
   isRunout,
   startHand,
 } from '../engine/game';
@@ -195,13 +196,19 @@ export function useTable(mode: TableMode) {
   const legal: LegalActions | null = game.toAct === HUMAN ? getLegalActions(game, HUMAN) : null;
   const turnKey = legal ? `${game.handNumber}-${game.street}-${game.currentBet}-${game.history.length}` : '';
 
-  const equity = useMemo(() => {
-    const me = game.players[HUMAN];
-    if (!inHand(me) || me.hole.length < 2 || game.phase === 'complete') return null;
-    return humanEquity(game, HUMAN, 700);
-    // Only recompute when cards or opponents change.
+  // Your win chance (coach hints, practice meter). The simulation runs just after the new cards have
+  // landed instead of during the render that starts their animation, so dealing stays smooth on phones.
+  const equityEligible = inHand(game.players[HUMAN]) && game.players[HUMAN].hole.length === 2 && game.phase !== 'complete';
+  const equityKey = equityEligible ? `${game.handNumber}-${game.board.length}-${game.players.filter(inHand).length}` : '';
+  const [equityState, setEquityState] = useState<{ key: string; value: number }>({ key: '', value: 0 });
+  useEffect(() => {
+    if (!equityKey) return;
+    const g = game;
+    const id = setTimeout(() => setEquityState({ key: equityKey, value: humanEquity(g, HUMAN, 700) }), settings.animations ? 480 : 0);
+    return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [game.handNumber, game.board.length, game.players.filter(inHand).length, game.phase === 'complete']);
+  }, [equityKey]);
+  const equity = equityKey && equityState.key === equityKey ? equityState.value : null;
 
   useEffect(() => {
     if (legal) {
@@ -217,12 +224,22 @@ export function useTable(mode: TableMode) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [turnKey, coachOn, equity]);
 
+  /** The last game state a human tap was applied to (double-tap guard). */
+  const handledRef = useRef<GameState | null>(null);
+
   const act = useCallback(
     (a: Action) => {
       if (game.toAct !== HUMAN || game.phase !== 'betting') return;
+      // Ignore a second tap that lands before React has re-rendered with the new state.
+      if (handledRef.current === game) return;
       const L = getLegalActions(game, HUMAN);
-      if (!L) return;
-      if (coachOn && equity !== null) setFeedback(reviewAction(game, HUMAN, a, equity));
+      if (!L || !isLegal(game, HUMAN, a)) return;
+      handledRef.current = game;
+      if (coachOn) {
+        // A very fast tap can beat the deferred simulation: compute it now in that case.
+        const eq = equity ?? (equityEligible ? humanEquity(game, HUMAN, 700) : null);
+        if (eq !== null) setFeedback(reviewAction(game, HUMAN, a, eq));
+      }
       if (mode === 'practice') {
         undoStack.current.push(game);
         setUndoCount(undoStack.current.length);
@@ -232,13 +249,15 @@ export function useTable(mode: TableMode) {
       setGame(applyAction(game, HUMAN, a));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [game, coachOn, equity, mode],
+    [game, coachOn, equity, equityEligible, mode],
   );
 
   const undo = useCallback(() => {
     const prev = undoStack.current.pop();
     setUndoCount(undoStack.current.length);
     if (prev) {
+      // The restored state is one we already acted on: clear the double-tap guard so it can be played again.
+      handledRef.current = null;
       setFeedback(null);
       setResultVisible(false);
       setGame(prev);
@@ -255,6 +274,8 @@ export function useTable(mode: TableMode) {
 
   const nextHand = useCallback(() => {
     if (game.phase !== 'complete' || game.players[HUMAN].stack <= 0) return;
+    if (handledRef.current === game) return;
+    handledRef.current = game;
     resetHandUi();
     const players = game.players.map((p) => {
       if (!p.isHuman && p.stack <= 0) {
@@ -271,6 +292,8 @@ export function useTable(mode: TableMode) {
 
   const rebuy = useCallback(() => {
     if (game.players[HUMAN].stack > 0) return;
+    if (handledRef.current === game) return;
+    handledRef.current = game;
     if (mode === 'quick') statsStore.set((s) => ({ ...s, rebuys: s.rebuys + 1 }));
     resetHandUi();
     const players = game.players.map((p) => (p.stack <= 0 ? { ...p, stack: START_STACK } : p));
@@ -285,6 +308,7 @@ export function useTable(mode: TableMode) {
     undoStack.current = [];
     setUndoCount(0);
     recordedRef.current = 0;
+    handledRef.current = null;
     setGame(startHand(freshGame()));
   }, []);
 
