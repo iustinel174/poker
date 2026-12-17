@@ -92,6 +92,10 @@ export function computeLayout(w: number, h: number, sideOverlays = false): Table
     wide
       ? { x: s.x + dir * (seatW / 2 + 22), y: boardTop - 12 }
       : { x: s.x + dir * seatW * 0.32, y: s.y + seatH / 2 + label + 17 };
+  // Dealer button beside a side seat. Landscape: side seats sit level with the board, so it goes
+  // above the seat's inner corner instead of between the seat and the board.
+  const sideButton = (s: Pt, dir: 1 | -1): Pt =>
+    wide ? { x: s.x + dir * (seatW / 2), y: s.y - seatH / 2 + 4 } : { x: s.x + dir * (seatW / 2 + 10), y: s.y - seatH * 0.2 };
   // Top bet: under the top seat if there is room above the pot, else beside the seat.
   const topBetUnder = topBottom + 17;
   const topBet: Pt = topBetUnder < pot.y - 26 ? { x: w / 2, y: topBetUnder } : { x: w / 2 + seatW / 2 + 34, y: top.y + 6 };
@@ -101,9 +105,9 @@ export function computeLayout(w: number, h: number, sideOverlays = false): Table
     bets: [myBet, sideBet(left, 1), topBet, sideBet(right, -1)],
     buttons: [
       { x: w / 2 + 66, y: myBet.y },
-      { x: left.x + seatW / 2 + 10, y: left.y - seatH * 0.2 },
+      sideButton(left, 1),
       { x: w / 2 - seatW / 2 - 14, y: top.y + 6 },
-      { x: right.x - seatW / 2 - 10, y: right.y - seatH * 0.2 },
+      sideButton(right, -1),
     ],
     pot,
     boardY,
