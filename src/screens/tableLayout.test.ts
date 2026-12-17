@@ -46,6 +46,11 @@ describe('table layout', () => {
         const onPot = Math.abs(b.x - L.pot.x) < 30 + 50 && Math.abs(b.y - L.pot.y) < 12 + 15;
         expect(onPot).toBe(false);
       }
+      // Dealer buttons (22 px) never sit on the board.
+      for (const d of L.buttons) {
+        const onBoard = d.x + 11 > boardLeft && d.x - 11 < w - boardLeft && d.y + 11 > boardTop && d.y - 11 < boardBottom;
+        expect(onBoard).toBe(false);
+      }
       // Portrait: the board stays above the overlay zone (hint / raise panel / result).
       if (!L.wide) expect(boardBottom).toBeLessThanOrEqual(h - L.overlayZone);
     });
